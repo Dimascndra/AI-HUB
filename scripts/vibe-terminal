@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+  export DISPLAY=":0"
+fi
+
+VIBE_BIN="$HOME/.local/bin/vibe"
+
+if command -v gnome-terminal >/dev/null 2>&1; then
+  exec gnome-terminal --title="Vibe Coding Workspace" --geometry=136x38 -- "$VIBE_BIN" "$@"
+elif command -v xfce4-terminal >/dev/null 2>&1; then
+  exec xfce4-terminal --title="Vibe Coding Workspace" --geometry=136x38 -x "$VIBE_BIN" "$@"
+elif command -v konsole >/dev/null 2>&1; then
+  exec konsole -e "$VIBE_BIN" "$@"
+elif command -v kitty >/dev/null 2>&1; then
+  exec kitty --title "Vibe Coding Workspace" "$VIBE_BIN" "$@"
+elif command -v alacritty >/dev/null 2>&1; then
+  exec alacritty --title "Vibe Coding Workspace" -e "$VIBE_BIN" "$@"
+elif command -v x-terminal-emulator >/dev/null 2>&1; then
+  exec x-terminal-emulator -e "$VIBE_BIN" "$@"
+else
+  exec xterm -title "Vibe Coding Workspace" -e "$VIBE_BIN" "$@"
+fi

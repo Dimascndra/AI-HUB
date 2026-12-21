@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+  export DISPLAY=":0"
+fi
+if [ -r "$HOME/.config/opencode/env-loader.sh" ]; then
+  # shellcheck disable=SC1091
+  source "$HOME/.config/opencode/env-loader.sh"
+fi
+
+if ! opencode service status >/dev/null 2>&1; then
+  opencode service start >/dev/null 2>&1 || true
+fi
+
+PAIR_URL="$(opencode pair 2>/dev/null | awk '/https?:\/\/.*\/auth\/connect\//{print $1; exit}')"
+if [ -z "$PAIR_URL" ]; then
+  echo "Gagal membuat link pairing OpenCode Web." >&2
+  exit 1
+fi
+
+if command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$PAIR_URL" >/dev/null 2>&1 &
+fi
+echo "OpenCode Web: $PAIR_URL"

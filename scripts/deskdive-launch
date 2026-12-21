@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+export PATH="$HOME/.local/bin:$PATH"
+if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+  export DISPLAY=":0"
+fi
+"$HOME/.local/bin/deskdive" ui
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo ""
+  read -rp "DeskDive keluar (kode $rc). Tekan Enter untuk menutup..." _
+fi
+exit "$rc"

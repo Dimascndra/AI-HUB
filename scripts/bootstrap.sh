@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGET_REPO="$HOME/.local/share/ai-api-manager-rs"
+PORT="${AI_API_MANAGER_PORT:-18787}"
+INSTALL_OPENCODE=1
+INSTALL_DESKDIVE=1
+INSTALL_BROWSE=1
+INSTALL_SHORTCUTS=1
+BLUEPRINT_FILE=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --skip-opencode) INSTALL_OPENCODE=0; shift ;;
+    --skip-deskdive) INSTALL_DESKDIVE=0; shift ;;
+    --skip-browse) INSTALL_BROWSE=0; shift ;;
+    --skip-shortcuts) INSTALL_SHORTCUTS=0; shift ;;
+    --port) PORT="${2:-18787}"; shift 2 ;;
+    --blueprint) BLUEPRINT_FILE="${2:-}"; shift 2 ;;
+    -h|--help)
+      cat <<'USAGE'
+Usage: bash scripts/bootstrap.sh [options]
+
+Options:
+  --skip-opencode       Lewati instalasi OpenCode CLI
+  --skip-deskdive       Lewati instalasi DeskDive v0.4.1 (SHA-256 verified)
+  --skip-browse         Lewati instalasi OpenCode Browse bridge
+  --skip-shortcuts      Lewati pemasangan shortcut Desktop & systemd user service
+  --port <port>         Port dashboard lokal (default: 18787)
+  --blueprint <file>    Impor berkas ai-hub-blueprint.json setelah server aktif
+USAGE
+      exit 0
+      ;;
+    *)
+      echo "Opsi tidak dikenal: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+export AI_API_MANAGER_PORT="$PORT"
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+  export DISPLAY=":0"
+fi
+
+echo "[1/7] Memeriksa prasyarat build di device ini..."
+for req in curl tar sha256sum; do
+  if ! command -v "$req" >/dev/null 2>&1; then
+    echo "Perkakas wajib '$req' belum tersedia. Pasang via package manager distro terlebih dahulu." >&2
+    exit 1
+  fi
+done
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "Rust/Cargo belum ditemukan. Menginstal rustup minimal toolchain..."
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "Node.js / npm belum ditemukan. Silakan instal Node.js >= 20 terlebih dahulu." >&2
+  exit 1
+fi
+
+if [ "$REPO_DIR" != "$TARGET_REPO" ]; then
+  echo "[2/7] Menyalin project ke lokasi runtime standar: $TARGET_REPO"
+  mkdir -p "$(dirname "$TARGET_REPO")"
+  if [ ! -e "$TARGET_REPO" ]; then
+    cp -a "$REPO_DIR" "$TARGET_REPO"
+  fi
+else
+  echo "[2/7] Direktori repo sudah berada di lokasi runtime standar: $TARGET_REPO"
+fi
+
+echo "[3/7] Membangun frontend React Editorial Dashboard..."
+cd "$TARGET_REPO/frontend"
+if [ -L node_modules ] && [ ! -e node_modules ]; then
+  rm -f node_modules
+fi
+if [ ! -d node_modules ]; then
+  if [ -f package-lock.json ]; then
+    npm ci
+  else
+    npm install
+  fi
+fi
+npm run build
+
+echo "[4/7] Mengompilasi server Rust Axum (release profile)..."
+cd "$TARGET_REPO"
+cargo build --release
+mkdir -p "$HOME/.local/bin"
+cp -f "$TARGET_REPO/target/release/ai-api-manager" "$HOME/.local/bin/ai-api-manager-server.tmp"
+chmod +x "$HOME/.local/bin/ai-api-manager-server.tmp"
+mv -f "$HOME/.local/bin/ai-api-manager-server.tmp" "$HOME/.local/bin/ai-api-manager-server"
+
+echo "[5/7] Memeriksa dan memasang engine AI pendamping..."
+if [ "$INSTALL_OPENCODE" -eq 1 ] && ! command -v opencode >/dev/null 2>&1; then
+  echo "  -> Menginstal OpenCode CLI..."
+  curl -fsSL https://opencode.ai/install | bash
+fi
+
+if [ "$INSTALL_DESKDIVE" -eq 1 ] && ! command -v deskdive >/dev/null 2>&1; then
+  ARCH="$(uname -m)"
+  DD_ARCHIVE=""
+  case "$ARCH" in
+    x86_64|amd64) DD_ARCHIVE="deskdive-x86_64-unknown-linux-gnu.tar.gz" ;;
+    aarch64|arm64) DD_ARCHIVE="deskdive-aarch64-unknown-linux-gnu.tar.gz" ;;
+    *) echo "  -> Arsitektur $ARCH dilewati untuk binary rilis DeskDive." ;;
+  esac
+  if [ -n "$DD_ARCHIVE" ]; then
+    echo "  -> Mengunduh & memverifikasi SHA-256 DeskDive v0.4.1 ($DD_ARCHIVE)..."
+    TMP_DD="$(mktemp -d)"
+    (
+      cd "$TMP_DD"
+      curl -fLO "https://github.com/lymvista/DeskDive/releases/download/v0.4.1/${DD_ARCHIVE}"
+      curl -fLO "https://github.com/lymvista/DeskDive/releases/download/v0.4.1/SHA256SUMS"
+      grep "$DD_ARCHIVE" SHA256SUMS | sha256sum -c -
+      tar -xzf "$DD_ARCHIVE" -C "$HOME/.local/bin" deskdive
+      chmod +x "$HOME/.local/bin/deskdive"
+    )
+    rm -rf "$TMP_DD"
+  fi
+fi
+
+if [ "$INSTALL_BROWSE" -eq 1 ] && ! command -v browse >/dev/null 2>&1; then
+  echo "  -> Menginstal OpenCode Browse bridge..."
+  curl -fsSL https://opencode.ai/browse/install | bash -s -- --no-setup
+  if [ -x "$HOME/.local/bin/browse" ]; then
+    "$HOME/.local/bin/browse" install -y --no-wait || true
+  fi
+fi
+
+echo "[6/7] Menyiapkan berkas konfigurasi awal dengan izin privat (0600/0700)..."
+mkdir -p "$HOME/.config/opencode/skills" "$HOME/.config/deskdive"
+chmod 700 "$HOME/.config/deskdive" || true
+
+if [ ! -f "$HOME/.config/deskdive/env" ]; then
+  install -m 600 /dev/null "$HOME/.config/deskdive/env"
+fi
+
+if [ ! -f "$HOME/.config/opencode/env-loader.sh" ]; then
+  cat > "$HOME/.config/opencode/env-loader.sh" <<'EOF'
+#!/usr/bin/env bash
+# Auto-generated by AI API Manager (Rust). Owner-only (chmod 700).
+EOF
+  chmod 700 "$HOME/.config/opencode/env-loader.sh"
+fi
+
+if [ -f "$HOME/.bashrc" ] && ! grep -q "ai-api-manager-env-loader" "$HOME/.bashrc"; then
+  {
+    echo ""
+    echo "# ai-api-manager-env-loader"
+    echo '[ -r "$HOME/.config/opencode/env-loader.sh" ] && source "$HOME/.config/opencode/env-loader.sh"'
+  } >> "$HOME/.bashrc"
+fi
+
+if [ ! -f "$HOME/.config/opencode/opencode.json" ]; then
+  cat > "$HOME/.config/opencode/opencode.json" <<'EOF'
+{
+  "$schema": "https://opencode.ai/config.json"
+}
+EOF
+  chmod 600 "$HOME/.config/opencode/opencode.json"
+fi
+
+if command -v deskdive >/dev/null 2>&1 && command -v opencode >/dev/null 2>&1; then
+  deskdive connect opencode >/dev/null 2>&1 || true
+fi
+
+if [ "$INSTALL_SHORTCUTS" -eq 1 ]; then
+  echo "[7/7] Memasang service systemd user & shortcut desktop..."
+  bash "$TARGET_REPO/scripts/install-shortcuts.sh"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user restart ai-api-manager.service || true
+  fi
+fi
+
+for _ in $(seq 1 30); do
+  if curl -fsS --max-time 1 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.1
+done
+
+if [ -n "$BLUEPRINT_FILE" ] && [ -f "$BLUEPRINT_FILE" ]; then
+  echo "Mengimpor blueprint konfigurasi dari: $BLUEPRINT_FILE"
+  CSRF="$(curl -fsS "http://127.0.0.1:${PORT}/api/csrf" | sed -n 's/.*"csrf":"\([^"]*\)".*/\1/p')"
+  if [ -n "$CSRF" ]; then
+    curl -fsS -X POST "http://127.0.0.1:${PORT}/api/setup/import-blueprint" \
+      -H "Content-Type: application/json" \
+      -H "X-CSRF-Token: $CSRF" \
+      --data-binary @"$BLUEPRINT_FILE" >/dev/null
+    echo "Blueprint berhasil diterapkan."
+  fi
+fi
+
+echo ""
+echo "Bootstrap selesai."
+echo "Dashboard AI Hub aktif di: http://127.0.0.1:${PORT}/setup"
+echo "Langkah berikutnya: buka halaman Setup Awal atau Provider Terdaftar untuk mengisi API key lokal."

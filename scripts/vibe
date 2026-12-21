@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+  export DISPLAY=":0"
+fi
+
+if [ -r "$HOME/.config/opencode/env-loader.sh" ]; then
+  # shellcheck disable=SC1091
+  source "$HOME/.config/opencode/env-loader.sh"
+fi
+
+# Ensure AI Hub Rust service is up in the background
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user start ai-api-manager.service >/dev/null 2>&1 || true
+fi
+
+DIRECT_GO=0
+TARGET_ARG=""
+ENGINE_OVERRIDE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --go|-g)
+      DIRECT_GO=1
+      shift
+      ;;
+    --opencode)
+      ENGINE_OVERRIDE="opencode"
+      shift
+      ;;
+    --continue|-c)
+      ENGINE_OVERRIDE="opencode_continue"
+      shift
+      ;;
+    --agy)
+      ENGINE_OVERRIDE="agy_auto"
+      shift
+      ;;
+    --web|-w)
+      exec "$HOME/.local/bin/vibe-web"
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Vibe Coding Workspace Launcher
+
+Pemakaian:
+  vibe                     Buka pemilih workspace & engine interaktif
+  vibe <folder>            Buka pemilih dengan folder tersebut terpilih
+  vibe --go <folder>       Langsung masuk & jalankan engine terakhir di <folder>
+  vibe --go .              Langsung mulai vibe coding di folder saat ini
+  vibe --agy --go <folder> Langsung mulai agy-auto di <folder>
+EOF
+      exit 0
+      ;;
+    *)
+      TARGET_ARG="$1"
+      shift
+      ;;
+  esac
+done
+
+STATE_FILE="$HOME/.config/opencode/vibe-workspace.json"
+CHOICE_FILE="$(mktemp /tmp/vibe-choice.XXXXXX)"
+cleanup() {
+  rm -f "$CHOICE_FILE"
+}
+trap cleanup EXIT
+
+if [ "$DIRECT_GO" -eq 1 ] && [ -n "$TARGET_ARG" ]; then
+  RESOLVED_DIR="$(cd "$TARGET_ARG" 2>/dev/null && pwd || true)"
+  if [ -z "$RESOLVED_DIR" ]; then
+    echo "Folder tidak ditemukan: $TARGET_ARG" >&2
+    exit 1
+  fi
+  ENG="${ENGINE_OVERRIDE:-}"
+  if [ -z "$ENG" ] && [ -r "$STATE_FILE" ]; then
+    ENG="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("engine","opencode"))' "$STATE_FILE" 2>/dev/null || echo "opencode")"
+  fi
+  ENG="${ENG:-opencode}"
+  python3 - "$STATE_FILE" "$RESOLVED_DIR" "$ENG" "$CHOICE_FILE" <<'PY'
+import json, pathlib, sys
+state_p = pathlib.Path(sys.argv[1])
+cwd, eng, out_p = sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4])
+state_p.parent.mkdir(parents=True, exist_ok=True)
+data = {"last_dir": cwd, "engine": eng}
+state_p.write_text(json.dumps(data, indent=2) + "\n")
+out_p.write_text(json.dumps({"cwd": cwd, "engine": eng}))
+PY
+else
+  python3 - "$STATE_FILE" "$CHOICE_FILE" "$TARGET_ARG" "$ENGINE_OVERRIDE" <<'PY'
+import curses
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+state_path = pathlib.Path(sys.argv[1])
+choice_path = pathlib.Path(sys.argv[2])
+target_arg = sys.argv[3].strip()
+engine_override = sys.argv[4].strip()
+home = pathlib.Path.home()
+
+ENGINES = [
+    ("opencode", "OpenCode (Gratis + 208 Skill + DeskDive MCP)"),
+    ("opencode_continue", "OpenCode -c (Lanjutkan Sesi Terakhir)"),
+    ("agy_auto", "AGY Auto-Failover (agy-auto Multi-Akun)"),
+    ("shell_only", "Terminal Shell Saja di Folder Project"),
+]
+
+def load_saved():
+    if state_path.is_file():
+        try:
+            return json.loads(state_path.read_text())
+        except Exception:
+            pass
+    return {}
+
+def read_active_models():
+    oc_model = "opencode/deepseek-v4.1-flash-free"
+    dd_brain = "disabled"
+    oc_p = home / ".config/opencode/opencode.json"
+    if oc_p.is_file():
+        try:
+            d = json.loads(oc_p.read_text())
+            m = d.get("model")
+            if isinstance(m, str) and m:
+                oc_model = m
+            elif isinstance(m, dict):
+                oc_model = f"{m.get('providerID','')}/{m.get('model','')}".strip("/")
+        except Exception:
+            pass
+    dd_p = home / ".config/deskdive/deskdive.toml"
+    if dd_p.is_file():
+        try:
+            for line in dd_p.read_text().splitlines():
+                t = line.strip()
+                if t.startswith("brain") and "=" in t:
+                    dd_brain = t.split("=", 1)[1].strip().strip('"')
+                    break
+        except Exception:
+            pass
+    return oc_model, dd_brain
+
+def discover_projects(last_dir: str, cli_dir: str):
+    items = []
+    seen = set()
+
+    def add(path_obj: pathlib.Path, tag: str):
+        try:
+            real_str = str(path_obj.expanduser())
+            if not pathlib.Path(real_str).is_dir():
+                return
+            if real_str in seen:
+                return
+            seen.add(real_str)
+            items.append((path_obj.name or real_str, real_str, tag))
+        except Exception:
+            pass
+
+    if cli_dir:
+        p = pathlib.Path(cli_dir).expanduser()
+        if p.is_dir():
+            add(p.resolve(), "Pilihan")
+
+    if last_dir:
+        add(pathlib.Path(last_dir), "Terakhir")
+
+    wp = home / "WebProject"
+    if wp.is_dir():
+        entries = []
+        for child in wp.iterdir():
+            name = child.name
+            if name.startswith(".") or name.startswith("PATCH"):
+                continue
+            if name.endswith((".zip", ".rar", ".php", ".sql", ".tar.gz")):
+                continue
+            if child.is_dir():
+                try:
+                    mtime = child.stat().st_mtime
+                except OSError:
+                    mtime = 0
+                entries.append((mtime, child))
+        entries.sort(key=lambda x: (-x[0], x[1].name.lower()))
+        for _, child in entries:
+            add(child, "WebProject")
+
+    for extra_name in ("antigravity-switch", "scripts"):
+        ep = home / extra_name
+        if ep.is_dir():
+            add(ep, "Home")
+
+    add(home, "Home")
+    return items
+
+saved = load_saved()
+last_dir = saved.get("last_dir", "")
+init_engine = engine_override or saved.get("engine", "opencode")
+engine_idx = next((i for i, (k, _) in enumerate(ENGINES) if k == init_engine), 0)
+oc_model, dd_brain = read_active_models()
+projects = discover_projects(last_dir, target_arg)
+
+def save_and_finish(cwd: str, engine_key: str):
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"last_dir": cwd, "engine": engine_key}, indent=2) + "\n")
+    choice_path.write_text(json.dumps({"cwd": cwd, "engine": engine_key}))
+
+def open_url(url: str):
+    subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def pick_folder_zenity() -> str:
+    if not os.environ.get("DISPLAY"):
+        return ""
+    try:
+        r = subprocess.run(
+            ["zenity", "--file-selection", "--directory", "--title=Pilih Folder Project Vibe Coding"],
+            capture_output=True,
+            text=True,
+        )
+        if r.returncode == 0:
+            return r.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+def run_tui(stdscr):
+    global engine_idx, projects
+    curses.curs_set(0)
+    stdscr.keypad(True)
+    if curses.has_colors():
+        curses.start_color()
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_GREEN, -1)
+        curses.init_pair(2, curses.COLOR_CYAN, -1)
+        curses.init_pair(3, curses.COLOR_YELLOW, -1)
+        curses.init_pair(4, curses.COLOR_BLACK, curses.COLOR_GREEN)
+
+    query = ""
+    cursor = 0
+    status_note = ""
+
+    while True:
+        q = query.strip().lower()
+        filtered = [
+            p for p in projects
+            if not q or q in p[0].lower() or q in p[1].lower() or q in p[2].lower()
+        ]
+        if cursor >= len(filtered):
+            cursor = max(0, len(filtered) - 1)
+
+        stdscr.erase()
+        h, w = stdscr.getmaxyx()
+
+        def put(y, x, text, attr=0):
+            if 0 <= y < h and 0 <= x < w - 1:
+                stdscr.addnstr(y, x, text, max(0, w - x - 1), attr)
+
+        put(0, 2, "VIBE CODING WORKSPACE", curses.A_BOLD | (curses.color_pair(1) if curses.has_colors() else 0))
+        put(1, 2, f"OpenCode Model: {oc_model}   |   DeskDive Brain: {dd_brain}")
+
+        eng_key, eng_label = ENGINES[engine_idx]
+        put(3, 2, "Engine [Tab / F1-F4]: ", curses.A_BOLD)
+        put(3, 24, f" {eng_label} ", curses.color_pair(4) | curses.A_BOLD if curses.has_colors() else curses.A_REVERSE)
+
+        put(4, 2, "Cari Folder         : ", curses.A_BOLD)
+        search_txt = query if query else "(ketik untuk menyaring nama project...)"
+        put(4, 24, search_txt, curses.A_NORMAL if query else curses.A_DIM)
+
+        put(6, 2, f"Daftar Project ({len(filtered)}/{len(projects)}):", curses.A_BOLD)
+
+        list_top = 7
+        list_bottom = max(list_top + 1, h - 4)
+        visible_rows = max(1, list_bottom - list_top)
+        start = 0
+        if cursor >= visible_rows:
+            start = cursor - visible_rows + 1
+
+        if not filtered:
+            put(list_top, 4, "Tidak ada folder yang cocok. Tekan Backspace atau Esc untuk mereset pencarian.", curses.A_DIM)
+        else:
+            for row_i, item in enumerate(filtered[start : start + visible_rows]):
+                idx = start + row_i
+                name, full_path, tag = item
+                y = list_top + row_i
+                is_sel = idx == cursor
+                prefix = " > " if is_sel else "   "
+                short_path = full_path.replace(str(home), "~", 1)
+                line = f"{prefix}[{tag:<10}]  {name:<32}  {short_path}"
+                attr = curses.A_REVERSE | curses.A_BOLD if is_sel else curses.A_NORMAL
+                if is_sel and curses.has_colors():
+                    attr = curses.color_pair(1) | curses.A_REVERSE | curses.A_BOLD
+                put(y, 2, line.ljust(max(0, w - 4)), attr)
+
+        if status_note:
+            put(h - 3, 2, status_note, curses.color_pair(3) if curses.has_colors() else curses.A_BOLD)
+
+        footer = "[Enter] Mulai Coding  [Tab] Ganti Engine  [Ctrl+N] Project Baru  [Ctrl+O] Browse Folder  [Ctrl+A] AI Hub Web  [Ctrl+D] DeskDive  [Esc] Keluar"
+        put(h - 2, 2, footer, curses.A_DIM)
+
+        stdscr.refresh()
+        ch = stdscr.getch()
+
+        if ch in (10, 13, curses.KEY_ENTER):
+            if filtered:
+                _, chosen_path, _ = filtered[cursor]
+                save_and_finish(chosen_path, ENGINES[engine_idx][0])
+                return
+        elif ch == curses.KEY_UP:
+            cursor = max(0, cursor - 1)
+        elif ch == curses.KEY_DOWN:
+            if filtered:
+                cursor = min(len(filtered) - 1, cursor + 1)
+        elif ch == curses.KEY_PPAGE:
+            cursor = max(0, cursor - visible_rows)
+        elif ch == curses.KEY_NPAGE:
+            if filtered:
+                cursor = min(len(filtered) - 1, cursor + visible_rows)
+        elif ch == 9:  # Tab
+            engine_idx = (engine_idx + 1) % len(ENGINES)
+        elif ch == curses.KEY_BTAB:
+            engine_idx = (engine_idx - 1) % len(ENGINES)
+        elif ch == curses.KEY_F1:
+            engine_idx = 0
+        elif ch == curses.KEY_F2:
+            engine_idx = 1
+        elif ch == curses.KEY_F3:
+            engine_idx = 2
+        elif ch == curses.KEY_F4:
+            engine_idx = 3
+        elif ch == 1:  # Ctrl+A -> AI Hub Dashboard
+            open_url("http://127.0.0.1:18787")
+            status_note = "Membuka AI Hub Dashboard (http://127.0.0.1:18787) di browser..."
+        elif ch == 4:  # Ctrl+D -> DeskDive UI in new terminal
+            subprocess.Popen(
+                ["gnome-terminal", "--title=DeskDive", "--", str(home / ".local/bin/deskdive-launch")],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            status_note = "Membuka konsol DeskDive di jendela terminal terpisah..."
+        elif ch == 15:  # Ctrl+O -> Browse folder with zenity
+            curses.endwin()
+            picked = pick_folder_zenity()
+            stdscr.refresh()
+            if picked and pathlib.Path(picked).is_dir():
+                projects.insert(0, (pathlib.Path(picked).name or picked, picked, "Browse"))
+                query = ""
+                cursor = 0
+                status_note = f"Folder dipilih: {picked}"
+        elif ch == 14:  # Ctrl+N -> Create new project inside ~/WebProject
+            curses.echo()
+            curses.curs_set(1)
+            stdscr.move(h - 3, 2)
+            stdscr.clrtoeol()
+            put(h - 3, 2, "Nama folder baru di ~/WebProject: ", curses.A_BOLD)
+            stdscr.refresh()
+            raw_name = stdscr.getstr(h - 3, 36, 60).decode("utf-8", errors="ignore").strip()
+            curses.noecho()
+            curses.curs_set(0)
+            if raw_name and "/" not in raw_name and raw_name not in (".", ".."):
+                new_dir = home / "WebProject" / raw_name
+                new_dir.mkdir(parents=True, exist_ok=True)
+                projects.insert(0, (new_dir.name, str(new_dir), "Baru"))
+                query = ""
+                cursor = 0
+                status_note = f"Folder baru dibuat: {new_dir}"
+        elif ch == 27:  # Esc
+            if query:
+                query = ""
+                cursor = 0
+            else:
+                return
+        elif ch in (curses.KEY_BACKSPACE, 127, 8):
+            if query:
+                query = query[:-1]
+                cursor = 0
+        elif 32 <= ch <= 126:
+            query += chr(ch)
+            cursor = 0
+
+curses.wrapper(run_tui)
+PY
+fi
+
+stty sane 2>/dev/null || true
+
+if [ ! -s "$CHOICE_FILE" ]; then
+  exit 0
+fi
+
+CHOSEN_DIR="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cwd"])' "$CHOICE_FILE")"
+CHOSEN_ENGINE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["engine"])' "$CHOICE_FILE")"
+rm -f "$CHOICE_FILE"
+
+cd "$CHOSEN_DIR"
+clear
+printf '\033[1;32m[Vibe Coding]\033[0m Workspace: \033[1m%s\033[0m | Engine: \033[1m%s\033[0m\n\n' "$CHOSEN_DIR" "$CHOSEN_ENGINE"
+
+case "$CHOSEN_ENGINE" in
+  opencode)
+    opencode || true
+    ;;
+  opencode_continue)
+    opencode -c || opencode || true
+    ;;
+  agy_auto)
+    if command -v agy-auto >/dev/null 2>&1; then
+      agy-auto || true
+    else
+      agy || true
+    fi
+    ;;
+  shell_only)
+    ;;
+esac
+
+echo ""
+printf '\033[0;36m[Vibe Coding]\033[0m Sesi agen selesai di %s. Ketik \033[1mvibe\033[0m untuk ganti workspace/engine atau \033[1mexit\033[0m untuk menutup.\n' "$CHOSEN_DIR"
+exec "${SHELL:-/bin/bash}" -l

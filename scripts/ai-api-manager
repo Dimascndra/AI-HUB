@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+PORT="${AI_API_MANAGER_PORT:-18787}"
+URL="http://127.0.0.1:${PORT}"
+BIN="$HOME/.local/bin/ai-api-manager-server"
+LOG="$HOME/.local/share/ai-api-manager-rs/server.log"
+
+if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+  export DISPLAY=":0"
+fi
+
+if ! curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user start ai-api-manager.service 2>/dev/null; then
+    :
+  elif [ -x "$BIN" ]; then
+    mkdir -p "$(dirname "$LOG")"
+    setsid -f "$BIN" </dev/null >"$LOG" 2>&1
+  fi
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.05
+  done
+fi
+
+if command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$URL" >/dev/null 2>&1 &
+fi
+echo "AI Hub Admin Dashboard: ${URL}"

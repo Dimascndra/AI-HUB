@@ -1,0 +1,22 @@
+[package]
+name = "ai-api-manager"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Rust Editorial Admin Dashboard for OpenCode and DeskDive AI Management"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "fs", "time", "io-util", "signal"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
