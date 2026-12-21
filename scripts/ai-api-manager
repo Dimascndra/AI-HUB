@@ -3,7 +3,7 @@ set -euo pipefail
 PORT="${AI_API_MANAGER_PORT:-18787}"
 URL="http://127.0.0.1:${PORT}"
 BIN="$HOME/.local/bin/ai-api-manager-server"
-LOG="$HOME/.local/share/ai-api-manager-rs/server.log"
+LOG="$HOME/WebProject/AI-HUB/server.log"
 
 if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
   export DISPLAY=":0"

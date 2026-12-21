@@ -78,11 +78,11 @@ export function BootstrapClonePage({ onNavigate }: BootstrapClonePageProps) {
     if (!withBrowse) flags.push('--skip-browse');
     if (!withShortcuts) flags.push('--skip-shortcuts');
     const suffix = flags.length > 0 ? ` ${flags.join(' ')}` : '';
-    return `git clone ${effectiveRemote} ~/.local/share/ai-api-manager-rs && bash ~/.local/share/ai-api-manager-rs/scripts/bootstrap.sh${suffix}`;
+    return `git clone ${effectiveRemote} ~/WebProject/AI-HUB && bash ~/WebProject/AI-HUB/scripts/bootstrap.sh${suffix}`;
   }, [effectiveRemote, withOpenCode, withDeskDive, withBrowse, withShortcuts]);
 
   const pushCommand = useMemo(() => {
-    const repoDir = statusQuery.data?.git?.repoDir || '~/.local/share/ai-api-manager-rs';
+    const repoDir = statusQuery.data?.git?.repoDir || '~/WebProject/AI-HUB';
     const branch = statusQuery.data?.git?.branch || 'main';
     return [
       `cd ${repoDir}`,

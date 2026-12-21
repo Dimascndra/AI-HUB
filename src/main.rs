@@ -59,7 +59,7 @@ impl AppPaths {
             .ok_or_else(|| anyhow::anyhow!("HOME environment variable is unset"))?;
         let dist_dir = std::env::var_os("AI_API_MANAGER_DIST")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share/ai-api-manager-rs/frontend/dist"));
+            .unwrap_or_else(|| home.join("WebProject/AI-HUB/frontend/dist"));
         let deskdive_bin = find_bin("deskdive", home.join(".local/bin/deskdive"));
         let opencode_bin = find_bin("opencode", home.join(".opencode/bin/opencode"));
         Ok(Self {
@@ -311,7 +311,7 @@ struct ServiceActionRequest {
 }
 
 fn load_or_create_csrf_token(home: &Path) -> anyhow::Result<String> {
-    let token_path = home.join(".local/share/ai-api-manager-rs/csrf.token");
+    let token_path = home.join("WebProject/AI-HUB/csrf.token");
     if let Ok(existing) = std::fs::read_to_string(&token_path) {
         let trimmed = existing.trim();
         if trimmed.len() >= 32 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {

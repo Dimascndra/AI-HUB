@@ -86,7 +86,7 @@ pub struct PortableBlueprint {
 }
 
 fn repo_root_dir(paths: &AppPaths) -> PathBuf {
-    paths.home.join(".local/share/ai-api-manager-rs")
+    paths.home.join("WebProject/AI-HUB")
 }
 
 fn now_unix_secs() -> u64 {

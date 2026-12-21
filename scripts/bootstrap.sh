@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGET_REPO="$HOME/.local/share/ai-api-manager-rs"
+TARGET_REPO="$HOME/WebProject/AI-HUB"
 PORT="${AI_API_MANAGER_PORT:-18787}"
 INSTALL_OPENCODE=1
 INSTALL_DESKDIVE=1
