@@ -7,6 +7,8 @@ import {
   CheckCircle,
   ClockCountdown,
   FloppyDisk,
+  Gauge,
+  Key,
   Plus,
   Trash,
   WarningCircle,
@@ -28,7 +30,20 @@ import {
   apiPost,
   formatInt,
   type FailoverStatusPayload,
+  type KeyAccountItem,
+  type SmartRankResultItem,
 } from '../api/managerApi';
+
+function formatTimestamp(unixSecs: number | null): string {
+  if (!unixSecs) return 'Belum pernah dijalankan';
+  try {
+    return new Date(unixSecs * 1000).toLocaleString('id-ID', {
+      hour12: false,
+    });
+  } catch {
+    return String(unixSecs);
+  }
+}
 
 export function FailoverPage() {
   const { notify } = useToast();
@@ -46,6 +61,11 @@ export function FailoverPage() {
   const [customAddModel, setCustomAddModel] = useState('');
   const [selectedAvoidModel, setSelectedAvoidModel] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const [newKeyProvider, setNewKeyProvider] = useState('groq');
+  const [newKeyLabel, setNewKeyLabel] = useState('');
+  const [newKeySecret, setNewKeySecret] = useState('');
+  const [newKeySetActive, setNewKeySetActive] = useState(false);
 
   const statusQuery = useQuery({
     queryKey: ['failover-status'],
@@ -73,6 +93,36 @@ export function FailoverPage() {
     return all.filter((m) => !avoid.includes(m));
   }, [statusQuery.data?.availableModels, avoid]);
 
+  const probeMap = useMemo(() => {
+    const map = new Map<string, SmartRankResultItem>();
+    for (const r of statusQuery.data?.smartRank?.results ?? []) {
+      map.set(r.modelRef, r);
+    }
+    return map;
+  }, [statusQuery.data?.smartRank?.results]);
+
+  const groupedKeys = useMemo(() => {
+    const map = new Map<string, KeyAccountItem[]>();
+    for (const acc of statusQuery.data?.keyAccounts ?? []) {
+      const list = map.get(acc.integrationId) ?? [];
+      list.push(acc);
+      map.set(acc.integrationId, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [statusQuery.data?.keyAccounts]);
+
+  const keyProviderOptions = useMemo(() => {
+    const set = new Set<string>(['groq', 'nvidia', 'openrouter', 'zro-moonmath-ai', 'zai', 'google']);
+    for (const acc of statusQuery.data?.keyAccounts ?? []) {
+      set.add(acc.integrationId);
+    }
+    for (const m of statusQuery.data?.availableModels ?? []) {
+      const p = m.split('/')[0];
+      if (p) set.add(p);
+    }
+    return Array.from(set).sort();
+  }, [statusQuery.data?.keyAccounts, statusQuery.data?.availableModels]);
+
   const movePref = (index: number, direction: -1 | 1) => {
     const nextIdx = index + direction;
     if (nextIdx < 0 || nextIdx >= preferences.length) return;
@@ -90,7 +140,7 @@ export function FailoverPage() {
   };
 
   const addPreference = () => {
-    const target = (customAddModel.trim() || selectedAddModel.trim());
+    const target = customAddModel.trim() || selectedAddModel.trim();
     if (!target) {
       notify('Pilih model dari daftar atau ketik manual dengan format provider/model.');
       return;
@@ -154,6 +204,42 @@ export function FailoverPage() {
     }
   };
 
+  const handleRunSmartRank = async () => {
+    setBusyKey('smart-rank');
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        message: string;
+        status: FailoverStatusPayload;
+      }>('/api/failover/smart-rank', {});
+      qc.setQueryData(['failover-status'], res.status);
+      setPreferences(res.status.config.failover.preferences);
+      setDirty(false);
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Smart-Rank gagal dijalankan');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleChangeAutoProbe = async (minutes: number) => {
+    setBusyKey('auto-probe');
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        message: string;
+        status: FailoverStatusPayload;
+      }>('/api/failover/auto-probe', { autoProbeMinutes: minutes });
+      qc.setQueryData(['failover-status'], res.status);
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal mengubah jadwal auto-probe');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleResetCooldowns = async () => {
     setBusyKey('reset-cooldowns');
     try {
@@ -171,15 +257,79 @@ export function FailoverPage() {
     }
   };
 
+  const handleAddKeyAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKeyLabel.trim() || !newKeySecret.trim()) {
+      notify('Isi label dan nilai API key cadangan terlebih dahulu.');
+      return;
+    }
+    setBusyKey('add-key');
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        message: string;
+        status: FailoverStatusPayload;
+      }>('/api/failover/keys/add', {
+        provider: newKeyProvider,
+        label: newKeyLabel.trim(),
+        apiKey: newKeySecret.trim(),
+        setActive: newKeySetActive,
+      });
+      qc.setQueryData(['failover-status'], res.status);
+      setNewKeyLabel('');
+      setNewKeySecret('');
+      setNewKeySetActive(false);
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal menambahkan API key');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSwitchKey = async (provider: string, credentialId: string) => {
+    setBusyKey(`switch-${credentialId}`);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        message: string;
+        status: FailoverStatusPayload;
+      }>('/api/failover/keys/switch', { provider, credentialId });
+      qc.setQueryData(['failover-status'], res.status);
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal mengganti key aktif');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRemoveKey = async (provider: string, credentialId: string, label: string) => {
+    setBusyKey(`rm-${credentialId}`);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        message: string;
+        status: FailoverStatusPayload;
+      }>('/api/failover/keys/remove', { provider, credentialId });
+      qc.setQueryData(['failover-status'], res.status);
+      notify(`Kredensial '${label}' dihapus dari pool ${provider}.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal menghapus kredensial');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   if (statusQuery.isLoading) {
     return (
       <Card>
         <CardBody className="py-10 text-center">
           <p className="text-sm font-semibold">
-            Memuat konfigurasi Auto-Failover dan status cooldown provider...
+            Memuat konfigurasi Auto-Failover, hasil Smart-Rank, dan pool API key OpenCode...
           </p>
           <p className="mt-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-            Membaca opencode-key-rotator.json, state cooldown lokal, dan daftar model OpenCode.
+            Membaca opencode-key-rotator.json, state cooldown lokal, dan opencode auth.
           </p>
         </CardBody>
       </Card>
@@ -211,9 +361,69 @@ export function FailoverPage() {
   }
 
   const st = statusQuery.data;
+  const sr = st.smartRank;
 
   return (
     <div className="space-y-6">
+      {/* Bar Kontrol Smart-Rank Hybrid */}
+      <Card>
+        <CardHeader
+          title="Smart-Rank Model Paling Fresh"
+          description="Menguji model di daftar prioritas secara sekuensial per provider. Model sehat tercepat naik ke atas; model gagal/429 turun sementara ke bawah tanpa dihapus."
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                id="smart-rank-interval"
+                aria-label="Jadwal auto-probe Smart-Rank"
+                disabled={busyKey === 'auto-probe'}
+                value={sr.autoProbeMinutes}
+                onChange={(e) => void handleChangeAutoProbe(Number(e.target.value))}
+                className="min-h-11 border-0 px-3 text-xs font-semibold outline-none"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <option value={0}>Auto-Probe: Manual</option>
+                <option value={15}>Auto-Probe: Tiap 15 Menit</option>
+                <option value={30}>Auto-Probe: Tiap 30 Menit</option>
+                <option value={60}>Auto-Probe: Tiap 60 Menit</option>
+              </select>
+              <Button
+                variant="primary"
+                loading={busyKey === 'smart-rank'}
+                onClick={() => void handleRunSmartRank()}
+              >
+                <Gauge size={16} />
+                <span>Cek & Urutkan Model Paling Fresh</span>
+              </Button>
+            </div>
+          }
+        />
+        <CardBody>
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+            style={{
+              borderRadius: 'var(--radius-md)',
+              backgroundColor: 'var(--bg-subtle)',
+            }}
+          >
+            <div className="space-y-0.5">
+              <p className="font-semibold">
+                {sr.lastSummary || 'Belum ada probe Smart-Rank yang dijalankan di perangkat ini.'}
+              </p>
+              <p className="font-mono-num text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                Pengecekan terakhir: {formatTimestamp(sr.lastProbeAt)}
+              </p>
+            </div>
+            <Badge tone={sr.autoProbeMinutes > 0 ? 'success' : 'neutral'}>
+              {sr.autoProbeMinutes > 0 ? `Aktif tiap ${sr.autoProbeMinutes} mnt` : 'Mode Manual'}
+            </Badge>
+          </div>
+        </CardBody>
+      </Card>
+
       {/* Asimetris 7 / 5 sesuai RHYTHM 3 DESIGN.md */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Kiri (7): Urutan Prioritas Failover & Daftar Avoid */}
@@ -224,7 +434,7 @@ export function FailoverPage() {
               description="Saat provider aktif terkena HTTP 429 atau kuota habis, sesi berpindah ke model paling atas di daftar ini yang sedang tidak cooldown."
               action={
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   loading={busyKey === 'save'}
                   onClick={() => void handleSave()}
                 >
@@ -250,6 +460,7 @@ export function FailoverPage() {
                 <ol className="space-y-2">
                   {preferences.map((refStr, idx) => {
                     const isDefault = refStr === st.defaultModel;
+                    const probe = probeMap.get(refStr);
                     return (
                       <li
                         key={refStr}
@@ -259,21 +470,42 @@ export function FailoverPage() {
                           backgroundColor: 'var(--bg-subtle)',
                         }}
                       >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className="font-mono-num inline-flex h-7 w-7 shrink-0 items-center justify-center text-xs font-bold"
-                            style={{
-                              borderRadius: 'var(--radius-sm)',
-                              backgroundColor: 'var(--accent-soft)',
-                              color: 'var(--accent-ink)',
-                            }}
-                          >
-                            {idx + 1}
-                          </span>
-                          <span className="font-mono-num truncate text-xs font-semibold">
-                            {refStr}
-                          </span>
-                          {isDefault && <Badge tone="success">Default Aktif</Badge>}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className="font-mono-num inline-flex h-7 w-7 shrink-0 items-center justify-center text-xs font-bold"
+                              style={{
+                                borderRadius: 'var(--radius-sm)',
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent-ink)',
+                              }}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span className="font-mono-num break-all text-xs font-semibold">
+                              {refStr}
+                            </span>
+                            {isDefault && <Badge tone="success">Default Aktif</Badge>}
+                            {probe && (
+                              <Badge tone={probe.ok ? 'success' : 'warning'}>
+                                <span className="font-mono-num">
+                                  {probe.ok
+                                    ? `${formatInt(probe.latencyMs)} ms`
+                                    : probe.httpStatus > 0
+                                      ? `HTTP ${probe.httpStatus}`
+                                      : 'Gagal'}
+                                </span>
+                              </Badge>
+                            )}
+                          </div>
+                          {probe && !probe.ok && probe.error && (
+                            <p
+                              className="font-mono-num pl-9 text-[11px]"
+                              style={{ color: 'var(--ink-secondary)' }}
+                            >
+                              {probe.error}
+                            </p>
+                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <Button
@@ -565,7 +797,11 @@ export function FailoverPage() {
                     color: 'var(--ink-secondary)',
                   }}
                 >
-                  <ClockCountdown size={17} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-ink)' }} />
+                  <ClockCountdown
+                    size={17}
+                    className="mt-0.5 shrink-0"
+                    style={{ color: 'var(--accent-ink)' }}
+                  />
                   <span>
                     Tidak ada provider yang sedang cooldown. Semua provider sehat siap dipilih oleh
                     OpenCode.
@@ -596,6 +832,173 @@ export function FailoverPage() {
           </Card>
         </div>
       </div>
+
+      {/* Panel Kelola Banyak API Key per Provider (opencode auth native) */}
+      <Card>
+        <CardHeader
+          title="Pool Banyak API Key per Provider (opencode auth)"
+          description="Saat provider memiliki lebih dari 1 API key tersimpan, rotator memutar seluruh key tersebut dulu sebelum pindah ke provider lain. Kunci disimpan native di opencode.db lokal dan tidak pernah masuk Git atau Blueprint."
+        />
+        <CardBody className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+          {/* Daftar Koneksi Tersimpan */}
+          <div className="space-y-4 xl:col-span-7">
+            {groupedKeys.length === 0 ? (
+              <div
+                className="p-4 text-xs"
+                style={{
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                Belum ada kredensial tersimpan di pool OpenCode. Tambahkan key melalui formulir di
+                samping kanan.
+              </div>
+            ) : (
+              groupedKeys.map(([providerId, accounts]) => {
+                const isDisabled = st.disabledProviders.includes(providerId);
+                return (
+                  <div
+                    key={providerId}
+                    className="space-y-2.5 p-4"
+                    style={{
+                      borderRadius: 'var(--radius-md)',
+                      backgroundColor: 'var(--bg-subtle)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Key size={16} style={{ color: 'var(--accent-ink)' }} />
+                        <span className="font-mono-num text-xs font-bold">{providerId}</span>
+                        <Badge tone="neutral">{formatInt(accounts.length)} key</Badge>
+                        {isDisabled && <Badge tone="warning">Nonaktif di opencode.json</Badge>}
+                      </div>
+                    </div>
+                    <ul className="space-y-1.5">
+                      {accounts.map((acc) => (
+                        <li
+                          key={acc.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                          style={{
+                            borderRadius: 'var(--radius-sm)',
+                            backgroundColor: 'var(--bg-surface)',
+                          }}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold">{acc.label}</span>
+                              {acc.active && <Badge tone="success">Aktif</Badge>}
+                            </div>
+                            <p
+                              className="font-mono-num truncate text-[11px]"
+                              style={{ color: 'var(--ink-secondary)' }}
+                            >
+                              {acc.id}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {!acc.active && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                loading={busyKey === `switch-${acc.id}`}
+                                onClick={() => void handleSwitchKey(acc.integrationId, acc.id)}
+                              >
+                                <span>Jadikan Aktif</span>
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="danger"
+                              aria-label={`Hapus key ${acc.label} dari ${acc.integrationId}`}
+                              loading={busyKey === `rm-${acc.id}`}
+                              onClick={() =>
+                                void handleRemoveKey(acc.integrationId, acc.id, acc.label)
+                              }
+                            >
+                              <Trash size={14} />
+                            </Button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Formulir Tambah API Key Cadangan */}
+          <form
+            onSubmit={(e) => void handleAddKeyAccount(e)}
+            className="space-y-3.5 p-4 xl:col-span-5"
+            style={{ borderRadius: 'var(--radius-md)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <p className="text-xs font-bold">Tambah API Key Cadangan ke Pool</p>
+            <FormField id="key-pool-provider" label="Provider Target">
+              <SelectInput
+                id="key-pool-provider"
+                value={newKeyProvider}
+                onChange={(e) => setNewKeyProvider(e.target.value)}
+                style={{ backgroundColor: 'var(--bg-surface)' }}
+              >
+                {keyProviderOptions.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </SelectInput>
+            </FormField>
+            <FormField
+              id="key-pool-label"
+              label="Label Koneksi"
+              hint="Misal: Groq Akun 2 atau OpenRouter Cadangan."
+            >
+              <TextInput
+                id="key-pool-label"
+                value={newKeyLabel}
+                onChange={(e) => setNewKeyLabel(e.target.value)}
+                placeholder="Nama label unik..."
+                style={{ backgroundColor: 'var(--bg-surface)' }}
+              />
+            </FormField>
+            <FormField
+              id="key-pool-secret"
+              label="Nilai API Key (dikirim lewat stdin)"
+              hint="Tidak dicatat ke log dan tidak disimpan di repo Git."
+            >
+              <TextInput
+                id="key-pool-secret"
+                type="password"
+                autoComplete="off"
+                value={newKeySecret}
+                onChange={(e) => setNewKeySecret(e.target.value)}
+                placeholder="Tempel API key..."
+                style={{ backgroundColor: 'var(--bg-surface)' }}
+              />
+            </FormField>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={newKeySetActive}
+              onClick={() => setNewKeySetActive((v) => !v)}
+              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2 text-left text-xs font-semibold"
+              style={{
+                borderRadius: 'var(--radius-sm)',
+                backgroundColor: newKeySetActive ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                color: newKeySetActive ? 'var(--accent-ink)' : 'var(--ink-primary)',
+              }}
+            >
+              <span>Langsung Jadikan Key Aktif</span>
+              <span className="font-mono-num">{newKeySetActive ? 'Ya' : 'Cadangan'}</span>
+            </button>
+            <Button type="submit" variant="primary" loading={busyKey === 'add-key'}>
+              <Plus size={15} />
+              <span>Tambahkan ke Pool OpenCode</span>
+            </Button>
+          </form>
+        </CardBody>
+      </Card>
 
       {/* Bawah: Riwayat Rotasi Key / Failover */}
       <Card>

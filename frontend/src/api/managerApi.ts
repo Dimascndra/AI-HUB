@@ -312,6 +312,31 @@ export interface FailoverConfig {
   };
 }
 
+export interface KeyAccountItem {
+  id: string;
+  integrationId: string;
+  label: string;
+  active: boolean;
+}
+
+export interface SmartRankResultItem {
+  modelRef: string;
+  provider: string;
+  model: string;
+  ok: boolean;
+  httpStatus: number;
+  latencyMs: number;
+  error: string;
+  checkedAt: number;
+}
+
+export interface SmartRankState {
+  autoProbeMinutes: number;
+  lastProbeAt: number | null;
+  lastSummary: string;
+  results: SmartRankResultItem[];
+}
+
 export interface FailoverStatusPayload {
   ok: boolean;
   pluginId: string;
@@ -329,6 +354,8 @@ export interface FailoverStatusPayload {
   recoveriesTotal: number;
   logs: RotationLogItem[];
   availableModels: string[];
+  keyAccounts: KeyAccountItem[];
+  smartRank: SmartRankState;
 }
 
 let cachedCsrf: string | null = null;

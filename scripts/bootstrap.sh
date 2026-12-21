@@ -190,6 +190,7 @@ if [ ! -f "$HOME/.config/opencode/opencode-key-rotator.json" ]; then
       "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
       "groq/openai/gpt-oss-120b",
       "groq/qwen/qwen3.8-27b",
+      "zro-moonmath-ai/deepseek-v4.1-flash",
       "openrouter/nvidia/nemotron-3.5-super-vl:free",
       "openrouter/openrouter/free"
     ],

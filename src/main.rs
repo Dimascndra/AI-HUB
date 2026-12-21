@@ -99,16 +99,16 @@ pub(crate) fn find_bin(name: &str, fallback: PathBuf) -> PathBuf {
 }
 
 #[derive(Serialize)]
-struct Preset {
-    id: &'static str,
+pub(crate) struct Preset {
+    pub(crate) id: &'static str,
     label: &'static str,
     #[serde(rename = "baseURL")]
-    base_url: &'static str,
+    pub(crate) base_url: &'static str,
     models: &'static str,
     note: &'static str,
 }
 
-const PRESETS: &[Preset] = &[
+pub(crate) const PRESETS: &[Preset] = &[
     Preset {
         id: "zai",
         label: "Z.ai (Free Flash)",
@@ -694,7 +694,7 @@ fn is_classifier_score_reply(reply: &str, expect_word_ok: bool) -> bool {
     false
 }
 
-async fn probe_chat_model(
+pub(crate) async fn probe_chat_model(
     http: &reqwest::Client,
     base_url: &str,
     api_key: &str,
@@ -2516,6 +2516,8 @@ async fn main() -> anyhow::Result<()> {
         paths,
     };
 
+    failover::spawn_smart_rank_scheduler(state.clone());
+
     let app = Router::new()
         .route("/health", get(health))
         .route("/api/csrf", get(get_csrf))
@@ -2551,6 +2553,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/failover/status", get(failover::get_failover_status))
         .route("/api/failover/save", post(failover::save_failover_config))
         .route("/api/failover/reset-cooldowns", post(failover::reset_failover_cooldowns))
+        .route("/api/failover/smart-rank", post(failover::run_smart_rank_endpoint))
+        .route("/api/failover/auto-probe", post(failover::save_auto_probe_schedule))
+        .route("/api/failover/keys/add", post(failover::add_key_account))
+        .route("/api/failover/keys/switch", post(failover::switch_key_account))
+        .route("/api/failover/keys/remove", post(failover::remove_key_account))
         .fallback_service(spa_service)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state);
