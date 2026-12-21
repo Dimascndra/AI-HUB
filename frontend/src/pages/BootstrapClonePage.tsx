@@ -479,6 +479,7 @@ export function BootstrapClonePage({ onNavigate }: BootstrapClonePageProps) {
                   </li>
                   <li>Path MCP otomatis dinormalisasi ke <code className="font-mono-num">$HOME</code> user baru</li>
                   <li>Routing role, mode eksekusi, dan memori DeskDive</li>
+                  <li>Urutan prioritas Auto-Failover (<code className="font-mono-num">opencode-key-rotator.json</code>)</li>
                   <li>Skill kustom dan skill hasil impor URL GitHub</li>
                 </ul>
               </div>

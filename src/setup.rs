@@ -14,6 +14,10 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::failover::{
+    default_rotator_config, ensure_rotator_plugin_in_opencode, is_rotator_plugin_registered,
+    key_rotator_path, read_rotator_config, sanitize_rotator_config,
+};
 use crate::skills::{self, SkillOriginMeta, is_valid_skill_id, opencode_skills_dir};
 use crate::{
     ApiError, AppPaths, AppState, DEFAULT_PORT, atomic_write_sync, check_csrf, check_local_origin,
@@ -81,6 +85,8 @@ pub struct PortableBlueprint {
     pub opencode_config: Value,
     #[serde(default)]
     pub deskdive_toml: String,
+    #[serde(default)]
+    pub key_rotator_config: Value,
     #[serde(default)]
     pub custom_skills: Vec<BlueprintSkillEntry>,
 }
@@ -447,6 +453,10 @@ pub async fn build_setup_status_payload(paths: &AppPaths) -> Value {
         && paths.deskdive_env.is_file()
         && paths.opencode_env_loader.is_file();
 
+    let oc_cfg_for_rotator = read_opencode_cfg(paths).await;
+    let rotator_plugin_ok = is_rotator_plugin_registered(&oc_cfg_for_rotator);
+    let rotator_file_ok = key_rotator_path(paths).is_file();
+
     let checks = vec![
         SetupCheckItem {
             id: "toolchain-git".to_owned(),
@@ -602,6 +612,19 @@ pub async fn build_setup_status_payload(paths: &AppPaths) -> Value {
             action: Some("init_configs".to_owned()),
             action_label: Some("Sinkronkan Skill".to_owned()),
         },
+        SetupCheckItem {
+            id: "config-failover".to_owned(),
+            group: "Konfigurasi & Skill".to_owned(),
+            label: "Auto-Failover Lintas Provider".to_owned(),
+            detail: if rotator_plugin_ok && rotator_file_ok {
+                "Plugin @calvinti12/opencode-key-rotator & opencode-key-rotator.json aktif".to_owned()
+            } else {
+                "Plugin atau berkas opencode-key-rotator.json belum lengkap".to_owned()
+            },
+            ok: rotator_plugin_ok && rotator_file_ok,
+            action: Some("init_configs".to_owned()),
+            action_label: Some("Aktifkan Failover".to_owned()),
+        },
     ];
 
     let ready_count = checks.iter().filter(|c| c.ok).count();
@@ -645,6 +668,7 @@ pub async fn run_setup_action(
             let home = state.paths.home.clone();
             let dd_env = state.paths.deskdive_env.clone();
             let oc_json = state.paths.opencode_json.clone();
+            let rotator_json = key_rotator_path(&state.paths);
             tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
                 std::fs::create_dir_all(home.join(".config/deskdive"))?;
                 std::fs::create_dir_all(home.join(".config/opencode/skills"))?;
@@ -658,12 +682,22 @@ pub async fn run_setup_action(
                         0o600,
                     )?;
                 }
+                if !rotator_json.exists() {
+                    let rendered = format!("{}\n", serde_json::to_string_pretty(&default_rotator_config())?);
+                    atomic_write_sync(&rotator_json, &rendered, 0o600)?;
+                }
                 let report = skills::sync_all_agy_skills_blocking(&home, false)?;
                 Ok(report.total_sources)
             })
             .await
             .map_err(|e| ApiError::internal(format!("Task gagal: {e}")))?
             .map_err(|e| ApiError::internal(format!("Gagal inisialisasi konfigurasi: {e}")))?;
+
+            let mut oc_cfg_mut = read_opencode_cfg(&state.paths).await;
+            if !is_rotator_plugin_registered(&oc_cfg_mut) {
+                ensure_rotator_plugin_in_opencode(&mut oc_cfg_mut);
+                let _ = write_opencode_cfg(&state.paths, oc_cfg_mut).await;
+            }
 
             ensure_opencode_env_loader(&state.paths)
                 .await
@@ -934,12 +968,15 @@ pub async fn export_blueprint(
         .await
         .unwrap_or_default();
 
+    let (rotator_cfg, _) = read_rotator_config(&state.paths).await;
+
     let blueprint = PortableBlueprint {
         schema_version: 1,
         exported_at: now_unix_secs(),
         required_key_aliases: aliases.into_iter().collect(),
         opencode_config: sanitized_oc,
         deskdive_toml: sanitized_dd,
+        key_rotator_config: rotator_cfg,
         custom_skills,
     };
 
@@ -998,6 +1035,27 @@ pub async fn import_blueprint(
             .map_err(|e| ApiError::internal(format!("Gagal menulis deskdive.toml: {e}")))?;
     }
 
+    let mut restored_failover = false;
+    if bp.key_rotator_config.is_object() {
+        let clean_rotator = sanitize_rotator_config(&bp.key_rotator_config);
+        let rendered_rotator = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&clean_rotator)
+                .map_err(|e| ApiError::internal(format!("Gagal serialisasi rotator: {e}")))?
+        );
+        let rot_path = key_rotator_path(&state.paths);
+        tokio::task::spawn_blocking(move || atomic_write_sync(&rot_path, &rendered_rotator, 0o600))
+            .await
+            .map_err(|e| ApiError::internal(format!("Task rotator gagal: {e}")))?
+            .map_err(|e| ApiError::internal(format!("Gagal menulis opencode-key-rotator.json: {e}")))?;
+        let mut oc_cfg_mut = read_opencode_cfg(&state.paths).await;
+        if !is_rotator_plugin_registered(&oc_cfg_mut) {
+            ensure_rotator_plugin_in_opencode(&mut oc_cfg_mut);
+            let _ = write_opencode_cfg(&state.paths, oc_cfg_mut).await;
+        }
+        restored_failover = true;
+    }
+
     let skills_to_restore = bp.custom_skills;
     let paths_for_skills = state.paths.clone();
     let restored_skills = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
@@ -1045,9 +1103,11 @@ pub async fn import_blueprint(
         "ok": true,
         "restoredProviders": restored_providers,
         "restoredSkills": restored_skills,
+        "restoredFailover": restored_failover,
         "missingKeyAliases": missing_keys,
         "message": format!(
-            "Blueprint berhasil diterapkan: {restored_providers} provider dan {restored_skills} custom skill dipulihkan."
+            "Blueprint berhasil diterapkan: {restored_providers} provider, {restored_skills} custom skill{} dipulihkan.",
+            if restored_failover { ", dan konfigurasi Auto-Failover" } else { "" }
         ),
         "status": status,
     })))

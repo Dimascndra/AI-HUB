@@ -271,11 +271,64 @@ export interface PortableBlueprint {
   requiredKeyAliases: string[];
   opencodeConfig: Record<string, unknown>;
   deskdiveToml: string;
+  keyRotatorConfig?: Record<string, unknown>;
   customSkills: Array<{
     id: string;
     content: string;
     originUrl?: string | null;
   }>;
+}
+
+export interface FailoverCooldownItem {
+  provider: string;
+  untilMs: number;
+  remainingSecs: number;
+  active: boolean;
+}
+
+export interface RotationLogItem {
+  timestamp: string;
+  provider: string;
+  decision: string;
+  failureKind: string;
+  previousAlias: string;
+  activeAlias: string;
+  reason: string;
+}
+
+export interface FailoverConfig {
+  rotation: {
+    enabled: boolean;
+    patterns: string[];
+  };
+  failover: {
+    preferences: string[];
+    agentPreferences: Record<string, string[]>;
+    avoid: string[];
+  };
+  overload: {
+    maxRetries: number;
+    delayMs: number;
+  };
+}
+
+export interface FailoverStatusPayload {
+  ok: boolean;
+  pluginId: string;
+  pluginRegistered: boolean;
+  configPath: string;
+  configExists: boolean;
+  statePath: string;
+  logPath: string;
+  defaultModel: string;
+  disabledProviders: string[];
+  config: FailoverConfig;
+  cooldowns: FailoverCooldownItem[];
+  activeCooldownCount: number;
+  attemptsTotal: number;
+  recoveriesTotal: number;
+  logs: RotationLogItem[];
+  availableModels: string[];
 }
 
 let cachedCsrf: string | null = null;

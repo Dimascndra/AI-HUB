@@ -160,10 +160,49 @@ fi
 if [ ! -f "$HOME/.config/opencode/opencode.json" ]; then
   cat > "$HOME/.config/opencode/opencode.json" <<'EOF'
 {
-  "$schema": "https://opencode.ai/config.json"
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "@calvinti12/opencode-key-rotator"
+  ]
 }
 EOF
   chmod 600 "$HOME/.config/opencode/opencode.json"
+fi
+
+if [ ! -f "$HOME/.config/opencode/opencode-key-rotator.json" ]; then
+  cat > "$HOME/.config/opencode/opencode-key-rotator.json" <<'EOF'
+{
+  "rotation": {
+    "enabled": true,
+    "patterns": [
+      "\\b429\\b",
+      "rate\\s*limit",
+      "quota",
+      "resource exhausted",
+      "usage limit",
+      "insufficient quota"
+    ]
+  },
+  "failover": {
+    "preferences": [
+      "nvidia/qwen/qwen4-35b-a3b",
+      "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+      "groq/openai/gpt-oss-120b",
+      "groq/qwen/qwen3.8-27b",
+      "openrouter/nvidia/nemotron-3.5-super-vl:free",
+      "openrouter/openrouter/free"
+    ],
+    "agentPreferences": {},
+    "avoid": []
+  },
+  "overload": {
+    "maxRetries": 5,
+    "delayMs": 30000
+  }
+}
+EOF
+  chmod 600 "$HOME/.config/opencode/opencode-key-rotator.json"
 fi
 
 if command -v deskdive >/dev/null 2>&1 && command -v opencode >/dev/null 2>&1; then

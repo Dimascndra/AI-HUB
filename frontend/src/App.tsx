@@ -19,6 +19,7 @@ import {
   GitBranch,
   IconContext,
   PlugsConnected,
+  Shuffle,
 } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -47,11 +48,13 @@ import { PlaygroundPage } from './pages/PlaygroundPage';
 import { DeskDiveSystemPage } from './pages/DeskDiveSystemPage';
 import { SystemServicePage } from './pages/SystemServicePage';
 import { BootstrapClonePage } from './pages/BootstrapClonePage';
+import { FailoverPage } from './pages/FailoverPage';
 
 type AdminPage =
   | 'overview'
   | 'providers'
   | 'models'
+  | 'failover'
   | 'skills'
   | 'playground'
   | 'deskdive'
@@ -70,6 +73,10 @@ const PAGE_META: Record<AdminPage, { title: string; subtitle: string }> = {
   models: {
     title: 'Katalog Model AI',
     subtitle: 'Daftar seluruh model yang terindeks di OpenCode dan DeskDive beserta pemilihan rute 1-klik',
+  },
+  failover: {
+    title: 'Auto-Failover & Rotasi Kuota',
+    subtitle: 'Atur urutan prioritas perpindahan model saat HTTP 429, daftar avoid, kebijakan overload, dan status cooldown',
   },
   skills: {
     title: 'Manajemen Skill & Memori Agen',
@@ -97,6 +104,7 @@ const PAGE_PATHS: Record<AdminPage, string> = {
   overview: '/',
   providers: '/providers',
   models: '/models',
+  failover: '/failover',
   skills: '/skills',
   playground: '/playground',
   deskdive: '/deskdive',
@@ -202,6 +210,12 @@ function DashboardShell() {
       badge: modelsCount > 0 ? modelsCount : undefined,
     },
     {
+      id: 'failover',
+      label: 'Auto-Failover & Kuota',
+      group: 'Manajemen AI',
+      icon: <Shuffle size={18} weight="regular" />,
+    },
+    {
       id: 'skills',
       label: 'Manajemen Skill',
       group: 'Manajemen AI',
@@ -263,17 +277,8 @@ function DashboardShell() {
           <Routes>
             <Route path="/" element={<UsageOverviewPage onNavigate={goToPage} />} />
             <Route path="/providers" element={<ProvidersPage />} />
-            <Route
-              path="/models"
-              element={
-                <ModelsCatalogPage
-                  onOpenPlayground={(prov, mod) => {
-                    setPgTarget({ provider: prov, model: mod });
-                    navigate('/playground');
-                  }}
-                />
-              }
-            />
+            <Route path="/models" element={<ModelsCatalogPage onOpenPlayground={(prov, mod) => { setPgTarget({ provider: prov, model: mod }); navigate('/playground'); }} />} />
+            <Route path="/failover" element={<FailoverPage />} />
             <Route path="/skills" element={<SkillsPage />} />
             <Route
               path="/playground"

@@ -13,7 +13,7 @@ Server berjalan ringan sebagai layanan `systemd --user` yang hanya mengikat loop
 3. [Opsi & Flag Skrip Bootstrap](#3-opsi--flag-skrip-bootstrap)
 4. [Panduan Pindah / Clone Konfigurasi Antar-Device](#4-panduan-pindah--clone-konfigurasi-antar-device)
 5. [Panduan Pengisian API Key & Preset Provider Gratis](#5-panduan-pengisian-api-key--preset-provider-gratis)
-6. [Panduan Lengkap 8 Halaman Dashboard AI Hub](#6-panduan-lengkap-8-halaman-dashboard-ai-hub)
+6. [Panduan Lengkap 9 Halaman Dashboard AI Hub](#6-panduan-lengkap-9-halaman-dashboard-ai-hub)
 7. [Panduan Vibe Coding Workspace (Terminal, Desktop & Web)](#7-panduan-vibe-coding-workspace-terminal-desktop--web)
 8. [Panduan Jembatan Browser (`browse`) & Kontrol Layar (`deskdive`)](#8-panduan-jembatan-browser-browse--kontrol-layar-deskdive)
 9. [Arsitektur Direktori, Keamanan Berkas & Pemeliharaan Service](#9-arsitektur-direktori-keamanan-berkas--pemeliharaan-service)
@@ -150,23 +150,24 @@ read -rsp "Tempel API key: " K && echo && printf '%s\n' "$K" | deskdive credenti
 
 ---
 
-## 6. Panduan Lengkap 8 Halaman Dashboard AI Hub
+## 6. Panduan Lengkap 9 Halaman Dashboard AI Hub
 
 Tekan `Ctrl+K` kapan saja di dalam dashboard untuk berpindah halaman lewat **Command Palette**.
 
 1. **Pemakaian AI (`/`)**: Menampilkan metrik pemakaian token (input, output, reasoning, cache), jumlah sesi & subagent OpenCode, rincian token per model, serta status rute model aktif saat ini.
 2. **Provider Terdaftar (`/providers`)**: CRUD provider API, pengujian koneksi langsung sebelum simpan, penarikan daftar model dari endpoint `/v1/models`, dan pengelolaan kredensial terenkapsulasi `0600`.
 3. **Katalog Model AI (`/models`)**: Daftar gabungan seluruh model dari OpenCode dan DeskDive. Mendukung pencarian, filter modalitas (`vision` / `text`), tombol **Jadikan Default OpenCode**, tombol **Gunakan di DeskDive**, penghapusan model tunggal, serta tombol **Bersihkan Model Error / Non-Chat** untuk membuang model STT/TTS/embedding/classifier atau model yang gagal di-prompt.
-4. **Manajemen Skill (`/skills`)**:
+4. **Auto-Failover & Kuota (`/failover`)**: Mengatur urutan prioritas perpindahan model (`failover.preferences`) saat HTTP `429`/kuota habis, daftar `avoid`, pola regex pemicu limit, kebijakan retry overload, reset status cooldown provider, serta log rotasi `rotation.log.jsonl` (seluruh konfigurasi ini ikut tersimpan di `ai-hub-blueprint.json`).
+5. **Manajemen Skill (`/skills`)**:
    - Menyinkronkan ratusan skill lokal (termasuk skill dari `~/.gemini` / `~/.agents`) ke `~/.config/opencode/skills`.
    - Mengatur izin pemanggilan skill (`allow`, `ask`, `deny`).
    - Membaca, mengedit, dan membuat dokumen `SKILL.md` baru langsung dari drawer editor.
    - **cURL Skill GitHub:** Tempel URL repositori GitHub, folder `tree/...`, atau berkas `SKILL.md` mentah untuk mengimpor satu skill maupun seluruh kumpulan skill dalam satu repo secara otomatis.
    - Tab **Memori & Instruksi DeskDive**: Mengelola `Persistent Memory` profil DeskDive.
-5. **Uji & Playground (`/playground`)**: Mengirim prompt uji coba ke provider/model mana pun untuk memeriksa kode status HTTP, isi jawaban, pemakaian token, dan latensi nyata dalam milidetik (`ms`).
-6. **Kontrol DeskDive (`/deskdive`)**: Mengubah mode eksekusi keamanan (`dry_run`, `confirm_all`, `standard`), menautkan ulang jembatan MCP DeskDive ke OpenCode, dan melihat hasil lengkap 20 pemeriksaan `deskdive doctor`.
-7. **Setup Awal & Clone (`/setup`)**: Mengatur `git remote origin`, merakit perintah clone 1-baris, mengunduh/mengimpor `ai-hub-blueprint.json`, memantau kunci API yang belum terisi pasca-clone, serta menjalankan inisialisasi konfigurasi & shortcut.
-8. **Layanan & Tema (`/settings`)**: Reload/restart background daemon OpenCode, membuat **Tautan Pairing Sekali Pakai OpenCode Web** (berlaku 5 menit), memilih tema Gelap/Terang beserta warna aksen, serta mengaudit hak akses berkas sensitif (`0600`/`0700`).
+6. **Uji & Playground (`/playground`)**: Mengirim prompt uji coba ke provider/model mana pun untuk memeriksa kode status HTTP, isi jawaban, pemakaian token, dan latensi nyata dalam milidetik (`ms`).
+7. **Kontrol DeskDive (`/deskdive`)**: Mengubah mode eksekusi keamanan (`dry_run`, `confirm_all`, `standard`), menautkan ulang jembatan MCP DeskDive ke OpenCode, dan melihat hasil lengkap 20 pemeriksaan `deskdive doctor`.
+8. **Setup Awal & Clone (`/setup`)**: Mengatur `git remote origin`, merakit perintah clone 1-baris, mengunduh/mengimpor `ai-hub-blueprint.json`, memantau kunci API yang belum terisi pasca-clone, serta menjalankan inisialisasi konfigurasi & shortcut.
+9. **Layanan & Tema (`/settings`)**: Reload/restart background daemon OpenCode, membuat **Tautan Pairing Sekali Pakai OpenCode Web** (berlaku 5 menit), memilih tema Gelap/Terang beserta warna aksen, serta mengaudit hak akses berkas sensitif (`0600`/`0700`).
 
 ---
 

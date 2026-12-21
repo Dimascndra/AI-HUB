@@ -3,6 +3,7 @@
 //! Serves real telemetry, model catalogs, provider CRUD, live HTTP latency probes,
 //! X11 diagnostics, and the compiled React SPA strictly on `127.0.0.1`.
 
+mod failover;
 mod setup;
 mod skills;
 
@@ -2547,6 +2548,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/setup/git-remote", post(setup::save_git_remote))
         .route("/api/setup/export-blueprint", get(setup::export_blueprint))
         .route("/api/setup/import-blueprint", post(setup::import_blueprint))
+        .route("/api/failover/status", get(failover::get_failover_status))
+        .route("/api/failover/save", post(failover::save_failover_config))
+        .route("/api/failover/reset-cooldowns", post(failover::reset_failover_cooldowns))
         .fallback_service(spa_service)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state);
